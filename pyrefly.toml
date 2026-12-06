@@ -1,4 +1,5 @@
 search_path = [
     ".venv/lib/python3.14/site-packages",
     "src",
+    ".",
 ]
