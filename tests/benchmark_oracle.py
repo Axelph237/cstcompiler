@@ -14,10 +14,14 @@ reported. "2-dirty" borrows two qubits in any state, which every MCX here has av
 Borrowed ancilla wires are not charged, matching the paper's per-gate substitution, so
 both columns assume each MCX borrows qubits that are otherwise idle at that moment.
 
---decompose also runs Qiskit's own Khattar–Gidney 2-dirty decomposition on the first
-instance of each row and reports its true Clifford+T depth. Qiskit's synthesis pass lends
-every MCX the same borrowed qubits, so gates that the model runs in parallel serialize
-there; the column shows how far a naive ancilla assignment sits from the model.
+--decompose also synthesizes the first instance of each row with Khattar–Gidney 2-dirty
+and reports its true Clifford+T depth twice. "Qiskit HLS" is Qiskit's own synthesis pass,
+which lends each MCX the lowest-indexed clean qubits outside it, without checking whether
+another gate is using them at that moment. In a ClausePack those are the next clause's
+input wires, so each clause MCX waits on the one before it and gates that the model runs
+in parallel form a chain. "DecomposeMCX" runs this package's pass first, which lends each
+MCX qubits that are idle when it starts, and shows how close a real ancilla assignment
+gets to the model.
 
 The instances are fresh random 4-CNF formulas in the paper's configuration, not the
 paper's own DIMACS files, so agreement is statistical rather than per-instance.
@@ -33,9 +37,11 @@ from functools import cache
 from qiskit import QuantumCircuit, transpile
 from qiskit.circuit import ControlledGate
 from qiskit.synthesis import synth_mcx_2_clean_kg24, synth_mcx_2_dirty_kg24
+from qiskit.transpiler import PassManager, generate_preset_pass_manager
 from qiskit.transpiler.passes import HLSConfig
 
 from cstcompiler.clause_pack import cst_to_oracle
+from cstcompiler.decompose_mcx import DecomposeMCX
 from cstcompiler.synthesis import grow_cst
 from cstcompiler.backbone import HRSENode
 from cstcompiler.numpy_context import build_numpy_context
@@ -84,6 +90,13 @@ def decomposed_depth(circuit: QuantumCircuit) -> int:
     return transpile(circuit, basis_gates=CLIFFORD_T, optimization_level=0, hls_config=hls_config).depth()
 
 
+def idle_aware_depth(circuit: QuantumCircuit) -> int:
+    """True Clifford+T depth after DecomposeMCX synthesizes every MCX with idle borrowed qubits."""
+    pass_manager = generate_preset_pass_manager(optimization_level=0, basis_gates=CLIFFORD_T)
+    pass_manager.pre_init = PassManager([DecomposeMCX()])
+    return pass_manager.run(circuit).depth()
+
+
 def oracle_circuit(n: int, budget: int, seed: int) -> QuantumCircuit:
     """Synthesize the CST oracle for one random 4-CNF instance in the paper's configuration."""
     m = int(CLAUSE_DENSITY * n)
@@ -116,7 +129,7 @@ def main():
     header = (
         f"{'n':>4} {'m':>5} {'a_q':>6} | {'ours, 2-dirty':^19} {'ours, 2-clean':^19} | "
         f"{'paper CST':>9} {'paper SOTA':>10} | {'ours/paper':>10} | {'norm. ours':>11} {'norm. paper':>11}"
-        + (f" | {'Qiskit HLS':>10}" if args.decompose else "")
+        + (f" | {'Qiskit HLS':>10} {'DecomposeMCX':>12}" if args.decompose else "")
     )
     print(f"CST oracle Clifford+T depth, random {CLAUSE_WIDTH}-CNF, {instances} instances per row")
     print(header)
@@ -129,7 +142,9 @@ def main():
             circuits = [oracle_circuit(n, budget, seed) for seed in range(instances)]
             dirty = [clifford_t_depth(c, "2-dirty") for c in circuits]
             clean = [clifford_t_depth(c, "2-clean") for c in circuits]
-            decomposed = f" | {decomposed_depth(circuits[0]):>10,}" if args.decompose else ""
+            decomposed = (
+                f" | {decomposed_depth(circuits[0]):>10,} {idle_aware_depth(circuits[0]):>12,}" if args.decompose else ""
+            )
             ratio = f"{statistics.mean(clean) / paper_cst:.2f}–{statistics.mean(dirty) / paper_cst:.2f}"
             normalized = f"{statistics.mean(clean) / paper_sota:.3f}–{statistics.mean(dirty) / paper_sota:.3f}"
             print(
