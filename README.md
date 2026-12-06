@@ -47,6 +47,19 @@ cst = CST.from_dimacs(dimacs_text, ancilla_budget=8)
 cst = CST.from_Clauses([Clause.from_literals((1, -2))], ancilla_budget=8)
 ```
 
+### Transpiling the oracle
+
+Qiskit's MCX synthesis lends each gate borrowed qubits without checking whether another gate is using them. That chains the clauses the oracle evaluates in parallel, and at 40 variables with 440 ancilla it inflates Clifford+T depth from about 2,000 to about 50,000. `DecomposeMCX` synthesizes each MCX with qubits that are idle when it starts. Run it before Qiskit's synthesis, in the preset pass manager's `pre_init` stage.
+
+```python
+from qiskit.transpiler import PassManager, generate_preset_pass_manager
+from cstcompiler import DecomposeMCX
+
+pass_manager = generate_preset_pass_manager(optimization_level=1, basis_gates=["h", "s", "sdg", "t", "tdg", "x", "cx"])
+pass_manager.pre_init = PassManager([DecomposeMCX()])
+compiled = pass_manager.run(circuit)
+```
+
 ## Benchmarks
 
 `tests/benchmark_oracle.py` measures the depth this compiler produces against the published figures in the second reference below. `tests/benchmark_cst.py` times clause clustering.
